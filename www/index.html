@@ -70,6 +70,16 @@ input[type=url],input[type=password]{font:inherit;font-size:14px;padding:6px 8px
 .dlg .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:12px 0}
 .dlg .btns{margin-top:12px}
 @media (max-width:540px){.dlg .grid2{grid-template-columns:1fr}}
+.recent{display:flex;flex-direction:column;gap:6px}
+.rechead{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.linkbtn{border:0;background:none;padding:6px 4px;color:var(--muted);font-size:13px;text-decoration:underline}
+#recList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:262px;overflow-y:auto}
+.rec{display:flex;gap:4px;min-width:0}
+.rec .open{flex:1;min-width:0;text-align:left;display:flex;flex-direction:column;gap:1px;padding:7px 10px}
+.rec .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec .m{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec.cur .open{border-color:var(--rh);box-shadow:inset 3px 0 0 var(--rh)}
+.rec .x{flex:none;padding:0 12px;color:var(--muted);font-size:18px}
 .selinfo{font-size:13px;padding:8px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--paper)}
 button.on{background:var(--ph);color:#fff;border-color:var(--ph)}
 .editing .score svg{cursor:crosshair;touch-action:none}
@@ -150,6 +160,12 @@ input[type=range]:disabled{opacity:.4}
 .fgex h4{margin:0 0 4px;font-size:16px}
 .fgdia{overflow-x:auto;margin:8px 0}
 .fgdia svg{display:block}
+main.nokbd #kbd,main.nokbd #kbdb,main.nokbd .rollkeys{display:none}
+.lyrbar{padding:10px 24px 12px;border-bottom:1px solid var(--rule);background:var(--panel);text-align:center;min-width:0;flex:none}
+.lyrbar .cur{font:400 clamp(20px,3.4vw,34px)/1.3 "Instrument Serif",Georgia,serif;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyrbar .cur .on{color:var(--ink)}
+.lyrbar .cur .now{color:var(--ph)}
+.lyrbar .nxt{font-size:15px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 @media print{
   aside,.kbd,.transport,#toggleSide,.splitter,.toast{display:none}
   .app{display:block}
@@ -168,9 +184,13 @@ input[type=range]:disabled{opacity:.4}
     </div>
 
     <div class="drop" id="drop" tabindex="0" role="button" aria-label="Open a MusicXML file">
-      <strong>Open a MusicXML file</strong>
+      <strong>Open a score</strong>
       <span>Drop it here or click to browse<br>MusicXML, MuseScore (.mscz) or MIDI (.mid)</span>
       <input type="file" id="file" accept=".xml,.musicxml,.mxl,.zip,.mscz,.mscx,.mid,.midi" hidden>
+    </div>
+    <div class="recent" id="recent" hidden>
+      <div class="rechead"><span>Recent</span><button class="linkbtn" id="recClear">Clear all</button></div>
+      <ul id="recList"></ul>
     </div>
     <button class="chordbtn" id="chordBtn">🎸 Import a chord chart</button>
 
@@ -316,6 +336,14 @@ input[type=range]:disabled{opacity:.4}
           <option value="oct">Note names with octave (C4, F♯5)</option>
         </select></label>
       <label class="check"><input type="checkbox" id="chords"> Show likely chords</label>
+      <label class="row">Lyrics (when the score has them)
+        <select id="lyrics">
+          <option value="both">Beside the music and in a bar on top</option>
+          <option value="bar">In a bar on top</option>
+          <option value="lane">Beside the music</option>
+          <option value="off">Off</option>
+        </select></label>
+      <label class="check"><input type="checkbox" id="showKbd" checked> Show the keyboard</label>
       <label class="check"><input type="checkbox" id="fingers"> Show suggested fingering</label>
       <button class="chordbtn" id="fgGuide">✋ Fingering guide</button>
       <label class="row">Numbered notation key (1 =)
@@ -373,6 +401,7 @@ input[type=range]:disabled{opacity:.4}
         <span class="fbadge" id="fBadge" hidden></span>
       </div>
     </div>
+    <div class="lyrbar" id="lyrBar" hidden></div>
     <div class="waitbar" id="waitBar" hidden role="status" aria-live="polite"></div>
     <div class="scroller" id="scroller">
       <div class="kbd" id="kbd"></div>
@@ -436,7 +465,7 @@ function parseMusicXML(text){
   const parts = kids(root, 'part');
   if (!parts.length) throw new Error('The score has no parts.');
 
-  const notes = [], measures = [], R = [];
+  const notes = [], measures = [], R = [], lyrics = [];
   parts.forEach((part, pi) => {
     let divisions = 1, t = 0, beats = 4, beatType = 4, multiStaff = false, mi = -1, openEnding = null;
     const pending = new Map();
@@ -470,6 +499,11 @@ function parseMusicXML(text){
           const isChord = !!el.querySelector('chord');
           const dur = (num(el, 'duration') || 0) / divisions;
           const onset = isChord ? lastOnset : pos;
+          kids(el, 'lyric').forEach(ly => {
+            const tx = [...ly.querySelectorAll('text')].map(x => x.textContent).join(' ').trim();
+            if (!tx) return;
+            lyrics.push({ q: mStart + onset, text: tx, syl: ((ly.querySelector('syllabic') || {}).textContent || 'single').trim(), verse: parseInt(ly.getAttribute('number')) || 1, src: pi + '|' + ((el.querySelector('voice') || {}).textContent || '1') });
+          });
           const pitch = el.querySelector('pitch');
           if (pitch){
             const step = pitch.querySelector('step').textContent.trim();
@@ -505,7 +539,7 @@ function parseMusicXML(text){
   const total = Math.max(...measures.map(m => m.start + m.len), ...notes.map(n => n.onset + n.dur));
   const snd = doc.querySelector('sound[tempo]'), pm = doc.querySelector('metronome per-minute');
   const tempo = snd ? parseFloat(snd.getAttribute('tempo')) : pm ? parseFloat(pm.textContent) : 100;
-  return expandRepeats({ title, composer, notes, measures, total, parts: parts.length, tempo: tempo > 0 && tempo < 400 ? tempo : 100 }, R);
+  return expandRepeats({ title, composer, notes, measures, total, lyrics: bestLyrics(lyrics), parts: parts.length, tempo: tempo > 0 && tempo < 400 ? tempo : 100 }, R);
 }
 
 /* ---------- Repeats and 1st/2nd endings ---------- */
@@ -526,26 +560,28 @@ function repeatOrder(R, n){
   return order;
 }
 function expandRepeats(p, R){
-  if (!R || !R.some(r => r && (r.start || r.end || r.endings))) return p;
-  const order = repeatOrder(R, p.measures.length);
-  if (order.length === p.measures.length && order.every((v, i) => v === i)) return p;
-  const byM = p.measures.map(() => []);
-  p.notes.forEach(n => {
-    let i = p.measures.findIndex(m => n.onset < m.start + m.len - 1e-6);
-    if (i < 0) i = p.measures.length - 1;
-    byM[i].push(n);
-  });
-  const notes = [], measures = [];
+  const hasRep = R && R.some(r => r && (r.start || r.end || r.endings));
+  let order = hasRep ? repeatOrder(R, p.measures.length) : null;
+  if (!order || !order.length) order = p.measures.map((_, i) => i);
+  const mIdx = q => { const i = p.measures.findIndex(m => q < m.start + m.len - 1e-6); return i < 0 ? p.measures.length - 1 : i; };
+  const byM = p.measures.map(() => []), byL = p.measures.map(() => []);
+  p.notes.forEach(n => byM[mIdx(n.onset)].push(n));
+  (p.lyrics || []).forEach(l => byL[mIdx(l.q)].push(l));
+  const notes = [], measures = [], lyrics = [], seen = new Map();
   let t = 0;
   order.forEach(i => {
-    const m = p.measures[i];
+    const m = p.measures[i], k = (seen.get(i) || 0) + 1;
+    seen.set(i, k);
     byM[i].forEach(n => notes.push({ ...n, onset: t + (n.onset - m.start) }));
+    // Verse 1 on the first time through a repeat, verse 2 on the second, and so on.
+    const vs = [...new Set(byL[i].map(l => l.verse || 1))].filter(v => v <= k);
+    if (vs.length){ const v = Math.max(...vs); byL[i].filter(l => (l.verse || 1) === v).forEach(l => lyrics.push({ ...l, q: t + (l.q - m.start) })); }
     measures.push({ ...m, start: t });
     t += m.len;
   });
   let total = t;
   notes.forEach(n => { total = Math.max(total, n.onset + n.dur); });
-  return { ...p, notes, measures, total };
+  return { ...p, notes, measures, total, lyrics };
 }
 function markEnding(R, from, to, nums){
   for (let k = from; k <= to; k++){ const r = R[k] || (R[k] = {}); r.endings = nums; r.voltaEnd = to; }
@@ -556,6 +592,7 @@ const endingNums = s => (String(s || '1').match(/\d+/g) || ['1']).map(Number);
 function parseMIDI(buf, fileName){
   const d = new DataView(buf), u8 = new Uint8Array(buf);
   const str = (o, n) => String.fromCharCode(...u8.subarray(o, o + n));
+  const utf = (o, n) => { const b = u8.subarray(o, o + n); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return str(o, n); } };
   if (str(0, 4) !== 'MThd') throw new Error('This is not a MIDI file.');
   const ntr = d.getUint16(10), div = d.getUint16(12);
   if (div & 0x8000) throw new Error('This MIDI file uses SMPTE timing, which Klavar can’t read. Re-save it from your music program as a standard MIDI file.');
@@ -563,6 +600,7 @@ function parseMIDI(buf, fileName){
   let p = 8 + d.getUint32(4);
   const groups = new Map();
   let tempo = 0, tsN = 4, tsD = 4, title = '', tsSet = false;
+  const rawLyr = [];
   for (let t = 0; t < ntr && p + 8 <= u8.length; t++){
     if (str(p, 4) !== 'MTrk'){ p += 8 + d.getUint32(p + 4); t--; if (p >= u8.length) break; continue; }
     const end = p + 8 + d.getUint32(p + 4);
@@ -578,6 +616,7 @@ function parseMIDI(buf, fileName){
         if (type === 0x51 && len === 3 && !tempo) tempo = 60000000 / ((u8[o] << 16) | (u8[o + 1] << 8) | u8[o + 2]);
         else if (type === 0x58 && len >= 2 && !tsSet){ tsN = u8[o] || 4; tsD = Math.pow(2, u8[o + 1]) || 4; tsSet = true; }
         else if (type === 0x03 && t === 0 && !title) title = str(o, len).trim();
+        else if (type === 0x05 || type === 0x01) rawLyr.push({ type, tick, text: utf(o, len) });
         status = 0;
         continue;
       }
@@ -625,10 +664,11 @@ function parseMIDI(buf, fileName){
   const barQ = tsN * 4 / tsD, beatQ = 4 / tsD;
   const first = Math.min(...uniq.map(n => n.onset)), shift = Math.floor(first / barQ + 1e-6) * barQ;
   uniq.forEach(n => { n.onset -= shift; });
+  const lyrics = midiLyrics(rawLyr, tpq, shift, /\.kar$/i.test(fileName || ''));
   let last = 0; uniq.forEach(n => { last = Math.max(last, n.onset + n.dur); });
   const nBars = Math.max(1, Math.ceil(last / barQ - 1e-6)), measures = [];
   for (let k = 0; k < nBars; k++) measures.push({ start: k * barQ, len: barQ, number: String(k + 1), beatLen: beatQ });
-  return { title: title || (fileName || 'MIDI file').replace(/\.(midi?|kar)$/i, ''), composer: '', notes: uniq, measures,
+  return { title: title || (fileName || 'MIDI file').replace(/\.(midi?|kar)$/i, ''), composer: '', notes: uniq, measures, lyrics,
     total: nBars * barQ, parts: gl.length, tempo: tempo > 0 && tempo < 400 ? tempo : 100 };
 }
 
@@ -670,10 +710,10 @@ function parseMSCX(text){
     });
   }));
   if (!staffs.length) throw new Error('No music staves were found in this MuseScore file.');
-  const notes = [], measures = [];
+  const notes = [], measures = [], lyrics = [];
   let tempo = 0;
-  staffs.forEach((st, si) => {
-    const h = hand[st.getAttribute('id')];
+  kids(sc, 'Staff').filter(s => kids(s, 'Measure').length).forEach(st => {
+    const h = hand[st.getAttribute('id')], si = staffs.indexOf(st), sid = st.getAttribute('id');
     const pending = new Map();
     let t = 0, sigN = 4, sigD = 4;
     kids(st, 'Measure').forEach((m, mi) => {
@@ -702,7 +742,12 @@ function parseMSCX(text){
               const tid = el.querySelector(':scope > Tuplet');
               d *= tid && tupById[tid.textContent.trim()] ? tupById[tid.textContent.trim()] : tup.reduce((a, b) => a * b, 1);
             }
-            if (tag === 'Chord') for (const nEl of kids(el, 'Note')){
+            if (tag === 'Chord') kids(el, 'Lyrics').forEach(ly => {
+              const tx = ly.querySelector(':scope > text');
+              if (!tx || !tx.textContent.trim()) return;
+              lyrics.push({ q: t + pos, text: tx.textContent.trim(), syl: ((ly.querySelector(':scope > syllabic') || {}).textContent || 'single').trim(), verse: (parseInt((ly.querySelector(':scope > no') || {}).textContent) || 0) + 1, src: sid });
+            });
+            if (tag === 'Chord' && h) for (const nEl of kids(el, 'Note')){
               const midi = num(nEl, ':scope > pitch');
               if (isNaN(midi)) continue;
               const tStart = kids(nEl, 'Spanner').some(s => s.getAttribute('type') === 'Tie' && s.querySelector(':scope > next')) || !!nEl.querySelector(':scope > Tie');
@@ -728,7 +773,7 @@ function parseMSCX(text){
   let total = 0;
   measures.forEach(m => { total = Math.max(total, m.start + m.len); });
   notes.forEach(n => { total = Math.max(total, n.onset + n.dur); });
-  return expandRepeats({ title, composer, notes, measures, total, parts: staffs.length, tempo: tempo > 0 && tempo < 400 ? tempo : 100 }, R);
+  return expandRepeats({ title, composer, notes, measures, total, lyrics: bestLyrics(lyrics), parts: staffs.length, tempo: tempo > 0 && tempo < 400 ? tempo : 100 }, R);
 }
 
 async function readFile(file){
@@ -753,7 +798,7 @@ async function readFile(file){
 
 /* ---------- Rendering ---------- */
 function settings(){
-  return { view: $('view').value, fit: $('fit').checked, keys: $('keys').value, shift: +$('shift').value, oor: $('oor').value, labels: $('labels').value, fingers: $('fingers').checked, jkey: $('jkey').value, scroll: $('scrollMode').checked, chords: $('chords').checked, kbd: +$('kbsize').value, ppq: +$('ppq').value, sw: +$('sw').value, hands: $('hands').value,
+  return { view: $('view').value, fit: $('fit').checked, keys: $('keys').value, shift: +$('shift').value, oor: $('oor').value, labels: $('labels').value, lyrics: $('lyrics').value, kbdOn: $('showKbd').checked, fingers: $('fingers').checked, jkey: $('jkey').value, scroll: $('scrollMode').checked, chords: $('chords').checked, kbd: +$('kbsize').value, ppq: +$('ppq').value, sw: +$('sw').value, hands: $('hands').value,
            dur: $('dur').checked, beats: $('beats').checked, color: $('color').checked };
 }
 
@@ -764,6 +809,10 @@ function render(){
 }
 function renderView(){
   const s = settings();
+  document.querySelector('main').classList.toggle('nokbd', !s.kbdOn);
+  $('lyrBar').hidden = !lyrShow(s, 'bar');
+  lyrIdx = -1;
+  s.lane = lyrShow(s, 'lane') ? clamp(Math.max(...piece.lyrics.map(l => l.text.length)) * 7.5 + 24, 60, 170) : 0;
   const all = piece.notes.map(n => ({ ...n, src: n, hand: s.hands === 'split' ? (n.midi >= 60 ? 'R' : 'L') : n.staffHand }));
   const kr = KEYBOARDS[s.keys];
   let lo, hi;
@@ -786,8 +835,8 @@ function renderView(){
   curNotes = notes;
   if (s.fit){
     const sc = $('scroller'), rows = hi - lo + 1;
-    if (s.view === 'roll') s.sw = clamp((sc.clientHeight - (s.chords ? 58 : 40)) / rows, 6, 40);
-    else if (!['staff', 'jianpu', 'staffv', 'sheet', 'sheetv'].includes(s.view)) s.sw = clamp((sc.clientWidth - (s.chords ? 124 : 78)) / rows, 6, 48);
+    if (s.view === 'roll') s.sw = clamp((sc.clientHeight - (s.chords ? 58 : 40) - (s.lane ? 22 : 0)) / rows, 6, 40);
+    else if (!['staff', 'jianpu', 'staffv', 'sheet', 'sheetv'].includes(s.view)) s.sw = clamp((sc.clientWidth - (s.chords ? 124 : 78) - s.lane) / rows, 6, 48);
   }
   $('kbdb').innerHTML = '';
   if (s.view === 'staffv') return renderStaffV(s, all);
@@ -796,7 +845,7 @@ function renderView(){
   if (s.view === 'falling') return renderFalling(s, notes, lo, hi);
   if (s.view === 'staff') return renderStaff(s, all);
   if (s.view === 'jianpu') return renderJianpu(s, notes);
-  const left = 44, right = s.chords ? 76 : 30, top = 24;
+  const left = 44, right = (s.chords ? 76 : 30) + s.lane, top = 24;
   const W = left + (hi - lo + 1) * s.sw + right;
   const H = top + piece.total * s.ppq + (s.scroll ? $('scroller').clientHeight : 30);
   const x = m => left + (m - lo) * s.sw + s.sw / 2;
@@ -860,6 +909,7 @@ function renderView(){
     notes.forEach(n => out.push(`<text x="${x(n.midi)}" y="${y(n.onset) - r - 3}" text-anchor="middle" font-size="${fs}" font-weight="600" fill="${handColor(n.hand)}" paint-order="stroke" stroke="var(--paper)" stroke-width="3">${noteLabel(n.midi, s)}</text>`));
   }
   if (s.chords) piece.chords.forEach(c => out.push(`<text x="${x1 + 8}" y="${y(c.q) + 4}" font-size="12" font-weight="600" fill="var(--ink)">${c.name}</text>`));
+  if (s.lane) piece.lyrics.forEach(l => out.push(`<text x="${x1 + (s.chords ? 74 : 10)}" y="${y(l.q) + 4}" font-size="13" fill="var(--ink)">${lyrSvg(l)}</text>`));
   $('score').innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Instrument Sans, system-ui, sans-serif" role="img" aria-label="Klavarskribo score">${out.join('')}<line id="playhead" x1="${x0}" x2="${x1}" y1="0" y2="0" stroke="var(--ph)" stroke-width="2.5" visibility="hidden"/></svg>`;
   geom = { horiz: true, anchor: 'top', lead: r + (s.labels !== 'off' ? 30 : 16), at: q => y(q), inv: v => (v - top) / s.ppq, follow: .35, point: true,
     toQP: (px, py) => ({ q: (py - top) / s.ppq, m: lo + Math.floor((px - left) / s.sw) }),
@@ -891,7 +941,7 @@ function renderRoll(s, notes, lo, hi){
   const kw = Math.max(36, Math.round(s.kbd * .8)), top = 24, right = s.scroll ? $('scroller').clientWidth : 30, rh = Math.max(6, s.sw);
   const kout = [];
   const rows = hi - lo + 1;
-  const W = kw + piece.total * s.ppq + right, H = top + rows * rh + (s.chords ? 30 : 12);
+  const W = kw + piece.total * s.ppq + right, H = top + rows * rh + (s.chords ? 30 : 12) + (s.lane ? 22 : 0);
   const yOf = m => top + (hi - m) * rh;
   const xOf = q => kw + q * s.ppq;
   const handColor = h => s.color ? (h === 'R' ? 'var(--rh)' : 'var(--lh)') : 'var(--ink)';
@@ -926,6 +976,7 @@ function renderRoll(s, notes, lo, hi){
   if (s.fingers && rh >= 8) notes.forEach(n => { if (!n.fg) return; const w = Math.max(3, n.dur * s.ppq - 2); if (w >= 12) out.push(`<text x="${xOf(n.onset) + w - 3}" y="${yOf(n.midi) + rh * .77}" text-anchor="end" font-size="${clamp(rh * .72, 7, 12)}" font-weight="700" fill="var(--paper)">${n.fg}</text>`); });
   if (s.labels !== 'off' && rh >= 8) notes.forEach(n => out.push(`<text x="${xOf(n.onset) + 4}" y="${yOf(n.midi) + rh * .77}" font-size="${clamp(rh * .7, 7, 12)}" font-weight="600" fill="var(--paper)">${noteLabel(n.midi, s)}</text>`));
   if (s.chords) piece.chords.forEach(c => out.push(`<text x="${xOf(c.q) + 3}" y="${top + rows * rh + 16}" font-size="12" font-weight="600" fill="var(--ink)">${c.name}</text>`));
+  if (s.lane) piece.lyrics.forEach(l => out.push(`<text x="${xOf(l.q) + 3}" y="${top + rows * rh + (s.chords ? 34 : 16)}" font-size="13" fill="var(--ink)">${lyrSvg(l)}</text>`));
   $('kbd').innerHTML = '';
   $('score').innerHTML = `<div class="rollwrap"><svg style="margin-left:-${kw}px" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Instrument Sans, system-ui, sans-serif" role="img" aria-label="Piano roll">${out.join('')}<line id="playhead" x1="0" x2="0" y1="${y0}" y2="${y1}" stroke="var(--ph)" stroke-width="2.5" visibility="hidden"/></svg><div class="rollkeys" style="width:${kw}px"><svg width="${kw}" height="${H}" font-family="Instrument Sans, system-ui, sans-serif" aria-hidden="true">${kout.join('')}</svg></div></div>`;
   geom = { horiz: false, anchor: 'left', inset: kw, at: q => xOf(q), inv: v => (v - kw) / s.ppq, follow: .3,
@@ -1148,7 +1199,7 @@ function renderJianpu(s, notes){
 }
 
 function renderFalling(s, notes, lo, hi){
-  const left = 44, right = s.chords ? 76 : 30, top = s.scroll ? Math.max(20, $('scroller').clientHeight - s.kbd - 12) : 20, kb = s.kbd + 12;
+  const left = 44, right = (s.chords ? 76 : 30) + s.lane, top = s.scroll ? Math.max(20, $('scroller').clientHeight - s.kbd - 12) : 20, kb = s.kbd + 12;
   const W = left + (hi - lo + 1) * s.sw + right;
   const span = piece.total * s.ppq;
   const H = top + span + 8;
@@ -1181,6 +1232,7 @@ function renderFalling(s, notes, lo, hi){
   });
   if (s.fingers) notes.forEach(n => { if (!n.fg) return; const h = Math.max(3, n.dur * s.ppq - 2); if (h >= 14 && s.sw >= 9) out.push(`<text x="${x(n.midi) + s.sw / 2}" y="${yT(n.onset + n.dur) + clamp(s.sw * .7, 8, 12) + 2}" text-anchor="middle" font-size="${clamp(s.sw * .7, 8, 12)}" font-weight="700" fill="var(--paper)">${n.fg}</text>`); });
   if (s.chords) piece.chords.forEach(c => out.push(`<text x="${W - right + 8}" y="${yT(c.q) - 4}" font-size="12" font-weight="600" fill="var(--ink)">${c.name}</text>`));
+  if (s.lane) piece.lyrics.forEach(l => out.push(`<text x="${W - right + (s.chords ? 74 : 10)}" y="${yT(l.q) - 4}" font-size="13" fill="var(--ink)">${lyrSvg(l)}</text>`));
   const ky = 4, kh = kb - 16, kout = [];
   for (let m = lo; m <= hi; m++){
     if (BLACK.has(m % 12)) continue;
@@ -1205,9 +1257,9 @@ function renderStaff(s, notes){
   const diat = m => (Math.floor(m / 12) - 1) * 7 + LET[m % 12];
   const ds = notes.map(n => diat(n.midi));
   const dMax = Math.max(42, ...ds) + 2, dMin = Math.min(14, ...ds) - 2;
-  const hs = s.fit ? clamp(($('scroller').clientHeight - 60) / (dMax - dMin), 3, 16) : Math.max(4, Math.round(s.sw * 0.5));
+  const hs = s.fit ? clamp(($('scroller').clientHeight - 60 - (s.lane ? 20 : 0)) / (dMax - dMin), 3, 16) : Math.max(4, Math.round(s.sw * 0.5));
   const left = 72, right = s.scroll ? $('scroller').clientWidth : 30, top = 30;
-  const W = left + piece.total * s.ppq + right, H = top + (dMax - dMin) * hs + (s.chords ? 40 : 24);
+  const W = left + piece.total * s.ppq + right, H = top + (dMax - dMin) * hs + (s.chords ? 40 : 24) + (s.lane ? 20 : 0);
   const y = d => top + (dMax - d) * hs;
   const x = q => left + q * s.ppq;
   const handColor = handColorFor(s);
@@ -1227,6 +1279,7 @@ function renderStaff(s, notes){
   });
   out.push(`<line x1="${x(piece.total)}" y1="${y(38)}" x2="${x(piece.total)}" y2="${y(18)}" stroke="var(--ink)" stroke-width="3"/>`);
   if (s.chords) piece.chords.forEach(c => out.push(`<text x="${x(c.q) + 3}" y="${y(dMin) + 22}" font-size="12" font-weight="600" fill="var(--ink)">${c.name}</text>`));
+  if (s.lane) piece.lyrics.forEach(l => out.push(`<text x="${x(l.q) + hs * 2.6}" y="${y(dMin) + (s.chords ? 40 : 22)}" text-anchor="middle" font-size="13" fill="var(--ink)">${lyrSvg(l)}</text>`));
   const heads = [];
   notes.forEach(n => {
     const d = diat(n.midi), cx = x(n.onset) + hs * 2.6, cy = y(d), c = handColor(n.hand);
@@ -1355,7 +1408,7 @@ function renderStaffV(s, notes){
   const diat = m => (Math.floor(m / 12) - 1) * 7 + LET[m % 12];
   const ds = notes.map(n => diat(n.midi));
   const dMax = Math.max(42, ...ds) + 2, dMin = Math.min(14, ...ds) - 2;
-  const sc = $('scroller'), left = 46, right = s.chords ? 80 : 30;
+  const sc = $('scroller'), left = 46, right = (s.chords ? 80 : 30) + s.lane;
   const hs = s.fit ? clamp((sc.clientWidth - left - right - 6) / (dMax - dMin), 4, 24) : Math.max(4, Math.round(s.sw * .5));
   const top = Math.max(44, hs * 4.5);
   const x = d => left + (d - dMin) * hs;
@@ -1379,6 +1432,7 @@ function renderStaffV(s, notes){
   });
   out.push(`<line x1="${x(18)}" y1="${yEnd}" x2="${x(38)}" y2="${yEnd}" stroke="var(--ink)" stroke-width="3"/>`);
   if (s.chords) piece.chords.forEach(c => out.push(`<text x="${x(dMax) + 8}" y="${y(c.q) + 4}" font-size="12" font-weight="600" fill="var(--ink)">${c.name}</text>`));
+  if (s.lane) piece.lyrics.forEach(l => out.push(`<text x="${x(dMax) + (s.chords ? 78 : 10)}" y="${y(l.q) + hs * .8 + 4}" font-size="13" fill="var(--ink)">${lyrSvg(l)}</text>`));
   notes.forEach(n => {
     const d = diat(n.midi), cx = x(d), cy = y(n.onset) + hs * .8, c = handColor(n.hand);
     const led = L => out.push(`<line x1="${x(L)}" y1="${cy - hs * .9}" x2="${x(L)}" y2="${cy + hs * .9}" stroke="var(--line)"/>`);
@@ -1417,7 +1471,8 @@ function showError(e){
 }
 
 async function load(file){
-  try { stop(); const data = await readFile(file); piece = typeof data === 'string' ? parseScore(data) : data; resetEdits(); setTempo(); render(); resetScroll(); }
+  try { stop(); const data = await readFile(file); piece = typeof data === 'string' ? parseScore(data) : data; resetEdits(); setTempo(); render(); resetScroll();
+    addRecent(typeof data !== 'string' ? 'MIDI' : /<museScore[\s>]/.test(data.slice(0, 3000)) ? 'MuseScore' : 'MusicXML'); }
   catch (e){ showError(e); }
 }
 
@@ -1619,7 +1674,7 @@ function pause(){
   drawPlay(P.pos);
 }
 function stop(){
-  pause(); P.pos = 0; clearLit();
+  pause(); P.pos = 0; clearLit(); updateLyricBar(0);
   const ph = document.getElementById('playhead'); if (ph) ph.setAttribute('visibility', 'hidden');
 }
 function seek(q){
@@ -1637,6 +1692,7 @@ function clearLit(){
   P.lit = new Map();
 }
 function drawPlay(q, follow){
+  updateLyricBar(q);
   const ph = document.getElementById('playhead');
   if (ph && geom && geom.seg){
     const g = geom.seg(q);
@@ -1680,6 +1736,7 @@ function afterRender(){
   $('sw').disabled = $('fit').checked && $('view').value !== 'jianpu';
   $('shift').disabled = $('oor').disabled = $('keys').value === 'auto';
   updateEditPanel();
+  updateLyricBar(currentQ());
   if (typeof F !== 'undefined' && F.hold) showWant(F.hold);
   P.lit = new Map();
   const q = currentQ();
@@ -1703,7 +1760,7 @@ input.addEventListener('change', () => { if (input.files[0]) load(input.files[0]
 drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) load(f); });
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer?.files?.[0]; if (f) load(f); });
-['view','ppq','sw','hands','dur','beats','color','fit','kbsize','labels','chords','keys','shift','oor','jkey','scrollMode','fingers'].forEach(id => $(id).addEventListener('input', render));
+['view','ppq','sw','hands','dur','beats','color','fit','kbsize','labels','chords','keys','shift','oor','jkey','scrollMode','fingers','lyrics','showKbd'].forEach(id => $(id).addEventListener('input', render));
 function resetScroll(){
   const sc = $('scroller');
   sc.scrollLeft = 0;
@@ -1783,11 +1840,12 @@ function toast(msg){
 }
 function saveDoc(){
   try {
-    const { title, composer, notes, measures, total, tempo, parts, edited, chords } = piece;
-    localStorage.setItem('klavar-doc', JSON.stringify({ title, composer, notes, measures, total, tempo, parts, edited, chords }));
+    const { title, composer, notes, measures, total, tempo, parts, edited, chords, lyrics } = piece;
+    localStorage.setItem('klavar-doc', JSON.stringify({ title, composer, notes, measures, total, tempo, parts, edited, chords, lyrics }));
+    if (curRecentId) updateRecent();
   } catch (e) {}
 }
-function resetEdits(){ undoStack = []; redoStack = []; selNote = null; saveDoc(); }
+function resetEdits(){ undoStack = []; redoStack = []; selNote = null; curRecentId = null; try { localStorage.removeItem('klavar-recent-cur'); } catch (e) {} saveDoc(); }
 function snapshot(){ return JSON.stringify({ notes: piece.notes, measures: piece.measures }); }
 function pushUndo(){ undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
 function restoreSnap(str){ const o = JSON.parse(str); piece.notes = o.notes; piece.measures = o.measures; selNote = null; changed(); }
@@ -2057,7 +2115,7 @@ async function scanFile(file){
     }
     piece = parseMusicXML(text);
     if (!piece.title) piece.title = 'Scanned score';
-    resetEdits(); setTempo(); render(); resetScroll();
+    resetEdits(); setTempo(); render(); resetScroll(); addRecent('Scan');
     toast('Scan loaded. Check it in edit mode for mistakes.');
   } catch (e){
     showError(new Error('Scan failed: ' + (e.message === 'Failed to fetch' ? 'could not reach the scan server. Check the address and that your phone is on the same network.' : e.message)));
@@ -2298,26 +2356,32 @@ function voiceChord(root, iv, prev){
 }
 function chartLines(text){
   const out = [];
+  let prevChord = false;
   for (const rawLine of text.replace(/\r/g, '').split('\n')){
     const line = rawLine.replace(/\[\/?(ch|tab)\]/gi, '').trim();
-    if (!line) continue;
+    if (!line){ prevChord = false; continue; }
     let h = line.match(/^\[([^\]]+)\]\s*(?:\(?\s*[x\u00d7]\s*(\d+)\s*\)?|\(?\s*(\d+)\s*[x\u00d7]\s*\)?)?\s*$/i)
       || line.match(/^((?:intro|verse|chorus|bridge|outro|pre-?chorus|interlude|solo|refrain|instrumental|coda|tag|hook|break)[^:]{0,12}):?\s*(?:\(?\s*[x\u00d7]\s*(\d+)\s*\)?)?\s*$/i);
-    if (h){ out.push({ header: h[1].trim(), times: +(h[2] || h[3] || 1) }); continue; }
-    const toks = line.replace(/\|/g, ' | ').split(/\s+/).filter(Boolean);
+    if (h){ out.push({ header: h[1].trim(), times: +(h[2] || h[3] || 1) }); prevChord = false; continue; }
+    const src = rawLine.replace(/\[\/?(ch|tab)\]/gi, '');
+    const toks = [...src.matchAll(/\|+|[^\s|]+/g)].map(m => ({ t: m[0], col: m.index }));
     let times = 1;
     const last = toks[toks.length - 1];
-    const rep = last && (last.match(/^\(?[x\u00d7](\d+)\)?$/i) || last.match(/^\(?(\d+)[x\u00d7]\)?$/i));
+    const rep = last && (last.t.match(/^\(?[x\u00d7](\d+)\)?$/i) || last.t.match(/^\(?(\d+)[x\u00d7]\)?$/i));
     if (rep){ times = +rep[1]; toks.pop(); }
     const items = []; let ok = toks.length > 0, chords = 0;
-    for (const t of toks){
+    for (const { t, col } of toks){
       if (t === '|' || t === '||' ) items.push({ bar: true });
-      else if (t === '%') items.push({ same: true });
+      else if (t === '%') items.push({ same: true, col });
       else if (t === '-' || t === '/' || t === '.' || t === ':' || /^\|?:?\|?$/.test(t)) continue;
-      else if (/^n\.?c\.?$/i.test(t)){ items.push({ nc: true }); chords++; }
-      else { const c = parseChordName(t); if (!c){ ok = false; break; } items.push({ chord: c, name: t }); chords++; }
+      else if (/^n\.?c\.?$/i.test(t)){ items.push({ nc: true, col }); chords++; }
+      else { const c = parseChordName(t); if (!c){ ok = false; break; } items.push({ chord: c, name: t, col }); chords++; }
     }
-    if (ok && chords) out.push({ items, times, bars: items.some(i => i.bar) });
+    if (ok && chords){ out.push({ items, times, bars: items.some(i => i.bar) }); prevChord = true; }
+    else if (prevChord && out.length && out[out.length - 1].items && !out[out.length - 1].lyr){
+      out[out.length - 1].lyr = [...src.matchAll(/\S+/g)].map(m => ({ w: m[0], col: m.index }));
+      prevChord = false;
+    } else prevChord = false;
   }
   return out;
 }
@@ -2334,18 +2398,22 @@ function buildChart(text, opt){
   if (cur.lines.length) sections.push(cur);
   const segs = []; let q = 0, prevBar = null, prevChord = null;
   const per = opt.len === 'beat' ? beatQ : opt.len === '0.5' ? barQ / 2 : opt.len === '2' ? barQ * 2 : barQ;
-  const add = (it, d) => {
+  const lyrics = [];
+  let lineSegs = [];
+  const add = (it, d, col) => {
     if (it.nc) segs.push({ q, dur: d, chord: null });
     else segs.push({ q, dur: d, chord: it.chord, name: it.name });
+    lineSegs.push({ col: col !== undefined ? col : it.col, seg: segs[segs.length - 1] });
     prevChord = it; q += d;
   };
   for (const sec of sections) for (let r = 0; r < sec.times; r++) for (const ln of sec.lines) for (let lr = 0; lr < ln.times; lr++){
+    lineSegs = [];
     if (ln.bars && opt.len === 'auto'){
       const cells = []; let cell = [];
       ln.items.forEach(it => { if (it.bar){ if (cell.length) cells.push(cell); cell = []; } else cell.push(it); });
       if (cell.length) cells.push(cell);
       for (let c of cells){
-        if (c.length === 1 && c[0].same) c = prevBar || [];
+        if (c.length === 1 && c[0].same){ const pc = c[0].col; c = (prevBar || []).map(it => ({ ...it, col: pc })); }
         c = c.filter(it => !it.same);
         if (!c.length) continue;
         c.forEach(it => add(it, barQ / c.length));
@@ -2354,15 +2422,16 @@ function buildChart(text, opt){
     } else {
       ln.items.forEach(it => {
         if (it.bar) return;
-        if (it.same){ if (prevChord) add(prevChord, per); return; }
+        if (it.same){ if (prevChord) add(prevChord, per, it.col); return; }
         add(it, per);
       });
     }
+    placeLyrics(ln, lineSegs, lyrics);
   }
   const capoM = text.match(/capo[^0-9\n]{0,15}(\d{1,2})/i);
   const capo = capoM ? +capoM[1] : 0;
   const shift = (+opt.transpose || 0) + (opt.useCapo ? capo : 0);
-  return { segs, sections, total: q, barQ, beatQ, bN, bD, capo, shift, chordCount: segs.filter(s => s.chord).length };
+  return { segs, lyrics, sections, total: q, barQ, beatQ, bN, bD, capo, shift, chordCount: segs.filter(s => s.chord).length };
 }
 function chartToPiece(text, opt){
   const C = buildChart(text, opt);
@@ -2404,7 +2473,7 @@ function chartToPiece(text, opt){
   const measures = [];
   for (let i = 0; i < nBars; i++) measures.push({ start: i * C.barQ, len: C.barQ, number: String(i + 1), beatLen: C.beatQ });
   return { piece: { title: opt.title || 'Chord chart', composer: '', notes, measures, total: nBars * C.barQ, parts: 2,
-    tempo: clamp(+opt.tempo || 100, 30, 240), chords, edited: false }, info: C };
+    tempo: clamp(+opt.tempo || 100, 30, 240), chords, lyrics: C.lyrics, edited: false }, info: C };
 }
 function chartOpts(){
   return { time: $('chTime').value, len: $('chLen').value, style: $('chStyle').value, transpose: +$('chTrans').value,
@@ -2419,7 +2488,7 @@ function chartPreview(){
   if (!C.chordCount){ $('chInfo').textContent = 'No chord lines found yet. Lines must contain only chord names (lyric lines are skipped).'; return; }
   const secs = C.sections.filter(s => s.name).map(s => s.name + (s.times > 1 ? ` \u00d7${s.times}` : ''));
   const bars = Math.ceil(C.total / C.barQ - 1e-6);
-  $('chInfo').textContent = `Found ${C.chordCount} chords, ${bars} bars${secs.length ? ' in ' + secs.join(', ') : ''}.` + (C.shift ? ` Shifted ${C.shift > 0 ? 'up' : 'down'} ${Math.abs(C.shift)} semitone${Math.abs(C.shift) === 1 ? '' : 's'}.` : '');
+  $('chInfo').textContent = `Found ${C.chordCount} chords, ${bars} bars${secs.length ? ' in ' + secs.join(', ') : ''}${C.lyrics.length ? ', with ' + C.lyrics.filter(l => l.brk).length + ' lyric lines' : ''}.` + (C.shift ? ` Shifted ${C.shift > 0 ? 'up' : 'down'} ${Math.abs(C.shift)} semitone${Math.abs(C.shift) === 1 ? '' : 's'}.` : '');
 }
 function openChordDialog(text){
   if (typeof text === 'string') $('chText').value = text;
@@ -2440,7 +2509,7 @@ $('chPaste').addEventListener('click', async () => {
 $('chMake').addEventListener('click', () => {
   try {
     const { piece: p } = chartToPiece($('chText').value, chartOpts());
-    stop(); piece = p; resetEdits(); setTempo(); render(); resetScroll(); saveDoc();
+    stop(); piece = p; resetEdits(); setTempo(); render(); resetScroll(); saveDoc(); addRecent('Chord chart');
     $('chordDlg').close();
     toast('Chord chart loaded');
   } catch (e){ $('chInfo').textContent = e.message; }
@@ -2829,6 +2898,190 @@ $('fgGuide').addEventListener('click', () => { if ($('fgDlg').showModal) $('fgDl
 $('fgClose').addEventListener('click', () => $('fgDlg').close());
 try { if (localStorage.getItem('klavar-fingers') === '1') $('fingers').checked = true; } catch (e) {}
 $('fingers').addEventListener('change', () => { try { localStorage.setItem('klavar-fingers', $('fingers').checked ? '1' : '0'); } catch (e) {} });
+
+/* ---------- Lyrics ---------- */
+var lyrIdx = -1, lyrPiece = null;
+function lyrShow(s, where){ return !!(piece && piece.lyrics && piece.lyrics.length && (s.lyrics === where || s.lyrics === 'both')); }
+function lyrJoin(l){ return l.syl === 'begin' || l.syl === 'middle'; }
+function lyrSvg(l){ return esc(l.text) + (lyrJoin(l) ? '-' : ''); }
+function lyricLines(){
+  if (piece._lyrLines) return piece._lyrLines;
+  const L = (piece.lyrics || []).slice().sort((a, b) => a.q - b.q);
+  const lines = []; let cur = null, prev = null;
+  L.forEach(l => {
+    const wordEnd = !prev || !lyrJoin(prev), gap = prev ? l.q - prev.q : 0;
+    if (!cur || (wordEnd && (l.brk || gap > 2 * beatAt(l.q) + 1e-6 || cur.len > 34))){ cur = { start: l.q, syls: [], len: 0 }; lines.push(cur); }
+    cur.syls.push(l); cur.len += l.text.length + 1; prev = l;
+  });
+  Object.defineProperty(piece, '_lyrLines', { value: lines, enumerable: false, configurable: true, writable: true });
+  return lines;
+}
+function updateLyricBar(q){
+  const bar = $('lyrBar');
+  if (bar.hidden || !piece || !piece.lyrics || !piece.lyrics.length) return;
+  const lines = lyricLines();
+  if (!lines.length) return;
+  let i = 0;
+  const lead = beatAt(q) * .75;
+  while (i + 1 < lines.length && lines[i + 1].start <= q + lead) i++;
+  if (i !== lyrIdx || lyrPiece !== piece){
+    lyrIdx = i; lyrPiece = piece;
+    const plain = ln => ln ? ln.syls.map(l => esc(l.text) + (lyrJoin(l) ? '' : ' ')).join('') : '&nbsp;';
+    bar.innerHTML = `<div class="cur">${lines[i].syls.map((l, k) => `<span data-j="${k}">${esc(l.text)}</span>${lyrJoin(l) ? '' : ' '}`).join('')}</div><div class="nxt">${plain(lines[i + 1])}</div>`;
+  }
+  const syls = lines[i].syls, active = P.playing || q > 1e-6;
+  let last = -1;
+  bar.querySelectorAll('.cur span').forEach((sp, j) => { const on = active && syls[j].q <= q + 1e-6; sp.classList.toggle('on', on); sp.classList.remove('now'); if (on) last = j; });
+  if (last >= 0) bar.querySelector(`.cur span[data-j="${last}"]`).classList.add('now');
+}
+function bestLyrics(list){
+  const by = new Map();
+  list.forEach(l => { if (!by.has(l.src)) by.set(l.src, []); by.get(l.src).push(l); });
+  let best = [];
+  by.forEach(v => { if (v.length > best.length) best = v; });
+  const seen = new Set();
+  return best.filter(l => { const k = l.q.toFixed(4) + '|' + l.verse; if (seen.has(k)) return false; seen.add(k); return true; })
+    .map(l => ({ q: l.q, text: l.text, syl: l.syl, verse: l.verse }));
+}
+function placeLyrics(ln, anchors, out){
+  if (!ln.lyr || !ln.lyr.length || !anchors.length) return;
+  const groups = anchors.map(() => []);
+  ln.lyr.forEach(w => { let k = 0; anchors.forEach((a, i) => { if (a.col <= w.col + 1) k = i; }); groups[k].push(w); });
+  let first = true;
+  groups.forEach((ws, i) => {
+    const sg = anchors[i].seg;
+    ws.forEach((w, j) => { out.push({ q: sg.q + sg.dur * j / ws.length, text: w.w, syl: 'single', verse: 1, brk: first }); first = false; });
+  });
+}
+function midiLyrics(raw, tpq, shift, kar){
+  let ev = raw.filter(e => e.type === 5);
+  if (!ev.length && kar) ev = raw.filter(e => e.type === 1 && !/^@/.test(e.text));
+  ev.sort((a, b) => a.tick - b.tick);
+  const spaced = ev.some(e => /\S\s+\S|\s$|^\s/.test(e.text.replace(/[\r\n]/g, '')));
+  const out = [];
+  let pendingBrk = true;
+  ev.forEach(e => {
+    let t = e.text, brk = pendingBrk;
+    pendingBrk = false;
+    if (/^[\\/]/.test(t)){ brk = true; t = t.slice(1); }
+    if (/[\r\n]\s*$/.test(t)) pendingBrk = true;
+    const lead = /^\s/.test(t), trail = /\s$/.test(t.replace(/[\r\n]+$/, '')) || pendingBrk;
+    let txt = t.replace(/[\r\n]/g, ' ').trim();
+    const hy = /-$/.test(txt);
+    if (hy) txt = txt.slice(0, -1);
+    if (lead && out.length) out[out.length - 1].join = false;
+    if (!txt) return;
+    out.push({ q: e.tick / tpq - shift, text: txt, join: hy || (spaced && !trail), brk });
+  });
+  out.forEach((l, i) => { const nx = out[i + 1]; if (!nx || nx.brk) l.join = false; });
+  return out.filter(l => l.q > -1e-6).map(l => ({ q: Math.max(0, l.q), text: l.text, syl: l.join ? 'begin' : 'single', verse: 1, brk: l.brk }));
+}
+try {
+  const v = localStorage.getItem('klavar-lyrics'); if (v) $('lyrics').value = v;
+  if (localStorage.getItem('klavar-kbd') === '0') $('showKbd').checked = false;
+} catch (e) {}
+$('lyrics').addEventListener('change', () => { try { localStorage.setItem('klavar-lyrics', $('lyrics').value); } catch (e) {} });
+$('showKbd').addEventListener('change', () => { try { localStorage.setItem('klavar-kbd', $('showKbd').checked ? '1' : '0'); } catch (e) {} });
+
+/* ---------- Recently opened music ---------- */
+var curRecentId = null, recentTimer = null;
+const REC_MAX = 10;
+function recIndex(){ try { return JSON.parse(localStorage.getItem('klavar-recent') || '[]') || []; } catch (e) { return []; } }
+function recSaveIndex(list){ try { localStorage.setItem('klavar-recent', JSON.stringify(list)); } catch (e) {} }
+function recPieceJSON(){
+  const { title, composer, notes, measures, total, tempo, parts, edited, lyrics } = piece;
+  return JSON.stringify({ title, composer, notes, measures, total, tempo, parts, edited, lyrics });
+}
+function recStore(id, json){
+  // Older entries are dropped when the browser's storage is full.
+  for (let tries = 0; tries < REC_MAX; tries++){
+    try { localStorage.setItem('klavar-r-' + id, json); return true; }
+    catch (e){
+      const list = recIndex(), old = list.filter(r => r.id !== id).pop();
+      if (!old) return false;
+      try { localStorage.removeItem('klavar-r-' + old.id); } catch (e2) {}
+      recSaveIndex(list.filter(r => r.id !== old.id));
+    }
+  }
+  return false;
+}
+function recMeta(){ return { title: piece.title || 'Untitled', bars: piece.measures.length, notes: piece.notes.length }; }
+function addRecent(kind){
+  if (!piece) return;
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  let list = recIndex();
+  // Opening the same piece again replaces its old entry.
+  const meta = recMeta();
+  list.filter(r => r.title === meta.title && r.kind === kind).forEach(r => { try { localStorage.removeItem('klavar-r-' + r.id); } catch (e) {} });
+  list = list.filter(r => !(r.title === meta.title && r.kind === kind));
+  if (!recStore(id, recPieceJSON())){ renderRecent(); return; }
+  list = recIndex().filter(r => !(r.title === meta.title && r.kind === kind));
+  list.unshift({ id, kind, when: Date.now(), ...meta });
+  list.slice(REC_MAX).forEach(r => { try { localStorage.removeItem('klavar-r-' + r.id); } catch (e) {} });
+  recSaveIndex(list.slice(0, REC_MAX));
+  curRecentId = id;
+  try { localStorage.setItem('klavar-recent-cur', id); } catch (e) {}
+  renderRecent();
+}
+function updateRecent(){
+  if (!curRecentId || !piece) return;
+  clearTimeout(recentTimer);
+  recentTimer = setTimeout(() => {
+    const id = curRecentId, list = recIndex(), r = list.find(x => x.id === id);
+    if (!r || !recStore(id, recPieceJSON())) return;
+    Object.assign(r, recMeta(), { edited: !!piece.edited });
+    recSaveIndex(list); renderRecent();
+  }, 800);
+}
+function openRecent(id){
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem('klavar-r-' + id) || 'null'); } catch (e) {}
+  if (!p || !Array.isArray(p.notes)){
+    toast('That piece is no longer saved on this device');
+    recSaveIndex(recIndex().filter(r => r.id !== id)); renderRecent(); return;
+  }
+  stop(); piece = p; resetEdits();
+  curRecentId = id;
+  try { localStorage.setItem('klavar-recent-cur', id); } catch (e) {}
+  const list = recIndex(), i = list.findIndex(r => r.id === id);
+  if (i > 0){ const [r] = list.splice(i, 1); list.unshift(r); }
+  if (i >= 0) list[0].when = Date.now();
+  recSaveIndex(list);
+  setTempo(); render(); resetScroll(); renderRecent();
+}
+function removeRecent(id){
+  try { localStorage.removeItem('klavar-r-' + id); } catch (e) {}
+  recSaveIndex(recIndex().filter(r => r.id !== id));
+  if (curRecentId === id) curRecentId = null;
+  renderRecent();
+}
+function recWhen(t){
+  const d = new Date(t), now = new Date(), day = 864e5;
+  const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(now) - start(d)) / day);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+function renderRecent(){
+  const list = recIndex(), box = $('recent');
+  box.hidden = !list.length;
+  $('recList').innerHTML = list.map(r => `<li class="rec${r.id === curRecentId ? ' cur' : ''}">
+    <button class="open" data-id="${esc(r.id)}"${r.id === curRecentId ? ' aria-current="true"' : ''}><span class="t">${esc(r.title)}</span>
+    <span class="m">${esc(r.kind)}, ${r.bars} bars${r.edited ? ', edited' : ''}, ${esc(recWhen(r.when))}</span></button>
+    <button class="x" data-del="${esc(r.id)}" aria-label="Remove ${esc(r.title)} from recent" title="Remove from recent">×</button></li>`).join('');
+}
+$('recList').addEventListener('click', e => {
+  const o = e.target.closest('[data-id]'), x = e.target.closest('[data-del]');
+  if (x) removeRecent(x.dataset.del); else if (o) openRecent(o.dataset.id);
+});
+$('recClear').addEventListener('click', () => {
+  recIndex().forEach(r => { try { localStorage.removeItem('klavar-r-' + r.id); } catch (e) {} });
+  recSaveIndex([]); curRecentId = null; renderRecent();
+});
+try { const c = localStorage.getItem('klavar-recent-cur'); if (c && recIndex().some(r => r.id === c)) curRecentId = c; } catch (e) {}
+renderRecent();
 
 $('print').addEventListener('click', () => window.print());
 $('sample').addEventListener('click', () => { try { stop(); piece = parseMusicXML(buildSample()); resetEdits(); setTempo(); render(); resetScroll(); } catch (e){ showError(e); } });

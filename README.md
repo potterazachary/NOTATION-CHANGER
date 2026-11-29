@@ -285,6 +285,20 @@ from the file. With two instruments or tracks the higher one becomes the right h
 notes are split at middle C (change this under **Assign hands**). Audio-to-MIDI tools such as
 Basic Pitch produce files Klavar can open this way.
 
+## 15. Lyrics
+
+Klavar shows lyrics stored in MusicXML, MuseScore and MIDI/karaoke (.kar) files, and the lyric
+lines under each chord line of a pasted chord chart. Under **Lyrics** choose a bar on top (the
+current line, lit up as it is sung, with the next line underneath), a lane beside the music,
+both, or off. On repeats, verse 2 is used the second time through. Untick **Show the keyboard**
+to hide the keyboard and give the music and lyrics more room.
+
+## 16. Recent music
+
+The **Recent** list under the file box keeps the last ten pieces you opened, including chord
+charts and scans, with your edits. Tap one to open it again, or × to remove it. It is stored in
+the browser or app on that device only.
+
 ## Licenses of included parts
 
 Capacitor (MIT), Capgo capacitor-updater (MPL-2.0), keep-awake (MIT), OpenSheetMusicDisplay (BSD-3-Clause), JSZip (MIT), oemer (MIT),
